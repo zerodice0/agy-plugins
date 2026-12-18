@@ -1,0 +1,11 @@
+{
+	"repo": "https://github.com/zerodice0/pi-embedding-gemma2",
+	"commit": "6c9c879727d325d75d205e7caf2e961a9a90567e",
+	"license": "MIT",
+	"files": [
+		"client.ts",
+		"config.ts",
+		"lockfile.ts",
+		"link/embedding-link.ts"
+	]
+}

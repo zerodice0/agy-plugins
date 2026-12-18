@@ -1,0 +1,5 @@
+{
+  "agy-session-search": {
+    "SessionStart": [{ "type": "command", "command": "node ./dist/hook.mjs", "timeout": 10 }]
+  }
+}

@@ -1,0 +1,12 @@
+{
+	"pi-mailbox": {
+		"repo": "https://github.com/zerodice0/pi-mailbox",
+		"checkout": "~/workspace/development/pi-mailbox",
+		"files": [
+			"src/types.ts",
+			"src/ham.ts",
+			"src/local.ts",
+			"src/trace.ts"
+		]
+	}
+}

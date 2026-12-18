@@ -1,0 +1,20 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agy-autolearn",
+  "displayName": "Autolearn",
+  "version": "0.1.0",
+  "description": "Record reusable lessons as Markdown notes in an Obsidian vault and find them again. Port of pi-autolearn.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Search my lessons for how I handle git worktrees",
+    "Show the autolearn status for this project"
+  ],
+  "author": {
+    "name": "zerodice0",
+    "url": "https://github.com/zerodice0"
+  },
+  "homepage": "https://github.com/zerodice0/agy-plugins",
+  "repository": "https://github.com/zerodice0/agy-plugins",
+  "license": "MIT",
+  "keywords": ["lessons", "memory", "obsidian", "notes", "embedding"]
+}

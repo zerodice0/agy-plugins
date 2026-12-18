@@ -1,0 +1,13 @@
+{
+	"repo": "https://github.com/zerodice0/pi-quota-panel",
+	"commit": "134d07666e73fccf71eb37014f4ab9dbc0a77108",
+	"license": "MIT",
+	"files": [
+		"agy.ts",
+		"model.ts",
+		"providers.ts",
+		"text.ts",
+		"trend.ts",
+		"db.ts"
+	]
+}

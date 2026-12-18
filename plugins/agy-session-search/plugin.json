@@ -1,0 +1,20 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agy-session-search",
+  "displayName": "Session Search",
+  "version": "0.1.0",
+  "description": "Search earlier Antigravity CLI conversations by meaning and by exact word. Port of pi-session-search.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Search my earlier sessions for how we fixed the port conflict",
+    "Find the conversation where we discussed the database migration"
+  ],
+  "author": {
+    "name": "zerodice0",
+    "url": "https://github.com/zerodice0"
+  },
+  "homepage": "https://github.com/zerodice0/agy-plugins",
+  "repository": "https://github.com/zerodice0/agy-plugins",
+  "license": "MIT",
+  "keywords": ["session", "search", "history", "embedding", "memory"]
+}

@@ -1,0 +1,7 @@
+{
+	"pi-quota-panel": {
+		"repo": "https://github.com/zerodice0/pi-quota-panel",
+		"checkout": "~/workspace/development/pi-quota-panel",
+		"files": ["agy.ts", "model.ts", "providers.ts", "text.ts", "trend.ts", "db.ts"]
+	}
+}

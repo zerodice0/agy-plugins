@@ -1,0 +1,11 @@
+{
+	"repo": "https://github.com/zerodice0/pi-mailbox",
+	"commit": "ddda7854ca9560596479e29851b8e2681ceae440",
+	"license": "MIT",
+	"files": [
+		"src/types.ts",
+		"src/ham.ts",
+		"src/local.ts",
+		"src/trace.ts"
+	]
+}

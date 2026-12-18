@@ -1,0 +1,19 @@
+{
+	"repo": "https://github.com/zerodice0/pi-session-search",
+	"commit": "73345d674a7f9b6ab186f340d995c2a92db1cf42",
+	"license": "MIT",
+	"files": [
+		"store.ts",
+		"lexical.ts",
+		"extract.ts",
+		"search.ts",
+		"indexer.ts",
+		"index-client.ts",
+		"session-roots.ts",
+		"pass-metrics.ts",
+		"writer-lock.ts",
+		"lockfile.ts",
+		"embedding-link.ts",
+		"agent-dir.ts"
+	]
+}

@@ -1,0 +1,26 @@
+{
+	"pi-autolearn": {
+		"repo": "https://github.com/zerodice0/pi-autolearn",
+		"checkout": "~/workspace/development/pi-autolearn",
+		"files": [
+			"lessons.ts",
+			"folderlock.ts",
+			"lockfile.ts",
+			"secrets.ts",
+			"semantic.ts",
+			"embedding-link.ts",
+			"embedding-policy.ts",
+			"schedule.ts"
+		]
+	},
+	"pi-embedding-gemma2": {
+		"repo": "https://github.com/zerodice0/pi-embedding-gemma2",
+		"checkout": "~/workspace/development/pi-embedding-gemma2",
+		"files": [
+			"client.ts",
+			"config.ts",
+			"lockfile.ts",
+			"link/embedding-link.ts"
+		]
+	}
+}

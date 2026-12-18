@@ -1,0 +1,15 @@
+{
+	"repo": "https://github.com/zerodice0/pi-autolearn",
+	"commit": "b4622313e6420162b4368c91d24a721ec948c916",
+	"license": "MIT",
+	"files": [
+		"lessons.ts",
+		"folderlock.ts",
+		"lockfile.ts",
+		"secrets.ts",
+		"semantic.ts",
+		"embedding-link.ts",
+		"embedding-policy.ts",
+		"schedule.ts"
+	]
+}

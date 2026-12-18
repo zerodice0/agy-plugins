@@ -1,0 +1,7 @@
+{
+	"agy-mailbox": {
+		"SessionStart": [{ "type": "command", "command": "node ./dist/hook.mjs", "timeout": 10 }],
+		"PreInvocation": [{ "type": "command", "command": "node ./dist/hook.mjs", "timeout": 8 }],
+		"Stop": [{ "type": "command", "command": "node ./dist/hook.mjs", "timeout": 8 }]
+	}
+}

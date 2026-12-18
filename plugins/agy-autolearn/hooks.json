@@ -1,0 +1,7 @@
+{
+  "agy-autolearn": {
+    "SessionStart": [{ "type": "command", "command": "node ./dist/hook.mjs", "timeout": 10 }],
+    "PreInvocation": [{ "type": "command", "command": "node ./dist/hook.mjs", "timeout": 10 }],
+    "Stop": [{ "type": "command", "command": "node ./dist/hook.mjs", "timeout": 20 }]
+  }
+}

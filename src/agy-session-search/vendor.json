@@ -1,0 +1,25 @@
+{
+	"pi-session-search": {
+		"repo": "https://github.com/zerodice0/pi-session-search",
+		"checkout": "~/workspace/development/pi-session-search",
+		"files": [
+			"store.ts",
+			"lexical.ts",
+			"extract.ts",
+			"search.ts",
+			"indexer.ts",
+			"index-client.ts",
+			"session-roots.ts",
+			"pass-metrics.ts",
+			"writer-lock.ts",
+			"lockfile.ts",
+			"embedding-link.ts",
+			"agent-dir.ts"
+		]
+	},
+	"pi-embedding-gemma2": {
+		"repo": "https://github.com/zerodice0/pi-embedding-gemma2",
+		"checkout": "~/workspace/development/pi-embedding-gemma2",
+		"files": ["client.ts", "config.ts", "lockfile.ts", "link/embedding-link.ts"]
+	}
+}

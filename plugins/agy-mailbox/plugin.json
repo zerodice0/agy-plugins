@@ -1,0 +1,20 @@
+{
+	"$schema": "https://antigravity.google/schemas/v1/plugin.json",
+	"name": "agy-mailbox",
+	"displayName": "Mailbox",
+	"version": "0.1.0",
+	"description": "Mail between agent sessions: HAM (Herdr Agent Messenger) or a local mailbox, delivered into the running Antigravity CLI conversation, with urgent amend and cancel.",
+	"logo": "assets/logo.svg",
+	"suggestedPrompts": [
+		"Show my mailbox",
+		"Why is no mail reaching this session?"
+	],
+	"author": {
+		"name": "zerodice0",
+		"url": "https://github.com/zerodice0"
+	},
+	"homepage": "https://github.com/zerodice0/agy-plugins",
+	"repository": "https://github.com/zerodice0/agy-plugins",
+	"license": "MIT",
+	"keywords": ["mailbox", "mail", "multi-agent", "herdr", "ham", "coordination"]
+}
