@@ -12,14 +12,18 @@
 //
 // Nothing can start a turn from outside agy, so there is no idle wake-up (see the README).
 import { mayContinue, systemStep, type HookOutput, type PreInvocationEvent, type StopEvent } from "../shared/hook.ts";
+import type { ReceiverState } from "./receiver.ts";
 import { bellTime, type Delivery, type MailSource } from "./source.ts";
 
 /** Per-conversation state shared by every hook invocation (each is a new process). */
-export interface MailState {
+export interface MailState extends ReceiverState {
 	backend?: "ham" | "local";
+	/** How a HAM session receives: HAM's receiver protocol, or view-only reads of the inbox (older HAM). Fixed once chosen. */
+	mode?: "receiver" | "pull";
 	terminal?: string;
+	/** The claim at the start of the current run failed (HAM unreachable, session not reported yet); the next hook makes it. */
+	startClaimMissed?: boolean;
 	injected: string[];
-	wakes: number[];
 	/** Threads injected into the run in progress; cleared when the run stops. */
 	activeThreads: string[];
 	/** Doorbell mtime and time of the last mid-run check. */
@@ -29,7 +33,7 @@ export interface MailState {
 	backoffUntil: number;
 	error?: { text: string; at: number };
 }
-export const initialState = (): MailState => ({ injected: [], wakes: [], activeThreads: [], bellAt: 0, checkedAt: 0, backoffUntil: 0 });
+export const initialState = (): MailState => ({ injected: [], wakes: [], claims: [], activeThreads: [], bellAt: 0, checkedAt: 0, backoffUntil: 0 });
 
 /** Mid-run checks look at the doorbell; without one (or with it unchanged) they still sweep this often. */
 export const SWEEP_MS = 30_000;
@@ -62,22 +66,27 @@ export async function preInvocation(
 	trace: Trace,
 	now = Date.now(),
 ): Promise<HookOutput> {
-	const natural = ev.invocationNum === 0;
+	// Ordinary mail is claimed at the start of a run. If that failed, the first later hook that works claims it
+	// (HAM allows a natural claim while the session is working) so one short race does not cost the whole run.
+	const natural = ev.invocationNum === 0 || state.startClaimMissed === true;
+	await source.confirm?.();
 	const bell = bellTime(source.bellFile());
 	if (!natural) {
 		if (now < state.backoffUntil) return {};
 		const rung = bell !== undefined && bell !== state.bellAt;
 		if (!rung && now - state.checkedAt < SWEEP_MS) return {};
 	}
-	const peek = await source.peek();
+	// A claim already answers "is anything waiting" (null with a reason), so the receiver skips the extra inspect.
+	const peek = natural && source.directClaim ? undefined : await source.peek();
 	state.bellAt = bell ?? state.bellAt;
 	state.checkedAt = now;
-	if (!peek.queued_total) return {};
 
 	if (natural) {
-		const delivery = await source.deliver({ mode: "natural" });
+		const delivery = !peek || peek.queued_total ? await source.deliver({ mode: "natural" }) : undefined;
+		state.startClaimMissed = false;
 		return delivery ? inject(state, delivery, trace, "natural") : {};
 	}
+	if (!peek?.queued_total) return {};
 	// Mid-run only urgent mail about work this run is doing interrupts; everything else waits for idle.
 	const onThread = (thread: string) => state.activeThreads.includes(thread);
 	const cancels = peek.urgent.filter((item) => item.urgency === "cancel" && onThread(item.thread_id));
@@ -106,12 +115,16 @@ export async function preInvocation(
 export async function stop(ev: StopEvent, state: MailState, source: MailSource, trace: Trace): Promise<HookOutput> {
 	// The run is over whatever the reason; the next one starts with no active threads.
 	state.activeThreads = [];
+	state.startClaimMissed = false;
+	await source.confirm?.();
 	if (!mayContinue(ev)) return {};
 	const peek = await source.peek();
 	if (!peek.has_action) return {};
 	const delivery = await source.deliver({ mode: "wake" });
 	if (!delivery) return {};
 	state.activeThreads = [...delivery.threads];
-	trace.write("injected", { mode: "stop", messages: delivery.ids.length });
-	return { decision: "continue", reason: bundleText(delivery) };
+	// agy may number the continuation's first model call from anything, so say outright that a claim is due.
+	if (delivery.claimNext) state.startClaimMissed = true;
+	trace.write("continue", { messages: delivery.ids.length, claimNext: delivery.claimNext });
+	return { decision: "continue", reason: delivery.claimNext ? delivery.text : bundleText(delivery) };
 }

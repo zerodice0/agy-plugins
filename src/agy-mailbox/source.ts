@@ -31,6 +31,8 @@ export interface Delivery {
 	text: string;
 	threads: string[];
 	ids: string[];
+	/** The text is only a prompt to continue; the next PreInvocation must claim the mail, whatever its invocationNum. */
+	claimNext?: boolean;
 }
 export type DeliverRequest =
 	| { mode: "natural" }
@@ -39,8 +41,12 @@ export type DeliverRequest =
 
 export interface MailSource {
 	readonly name: "ham" | "local";
+	/** Natural delivery can go straight to a claim, without a `peek` first. */
+	readonly directClaim?: boolean;
 	/** File whose mtime moves when this session's mail changes (a doorbell), if it can be named yet. */
 	bellFile(): string | undefined;
+	/** Settle deliveries made by earlier hooks (the receiver protocol confirms them from the transcript). */
+	confirm?(): Promise<void>;
 	peek(): Promise<Peek>;
 	deliver(request: DeliverRequest): Promise<Delivery | undefined>;
 }

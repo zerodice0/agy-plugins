@@ -111,9 +111,11 @@ function serveMcp(opts) {
 }
 
 // src/agy-mailbox/env.ts
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path2 from "node:path";
+import { promisify } from "node:util";
 
 // src/agy-mailbox/vendor/pi-mailbox/src/ham.ts
 import { spawn } from "node:child_process";
@@ -348,28 +350,48 @@ function ledgerDirectory(env = process.env) {
 function expandHome(file) {
   return file.replace(/^~(?=\/)/, os.homedir());
 }
+var AGY_AGENTS = ["agy", "antigravity", "antigravity-cli"];
+async function paneIsAgy(env = process.env) {
+  const pane = env.HERDR_PANE_ID;
+  if (!pane)
+    return false;
+  try {
+    const { stdout } = await promisify(execFile)(env.HERDR_BIN_PATH || "herdr", ["api", "snapshot"], { env, timeout: 3000, maxBuffer: 16 * 1024 * 1024 });
+    const snapshot = record(record(JSON.parse(stdout)).result).snapshot;
+    return array(record(snapshot).agents).some((agent) => record(agent).pane_id === pane && AGY_AGENTS.includes(String(record(agent).agent)));
+  } catch {
+    return false;
+  }
+}
 
 // src/agy-mailbox/tools.ts
 import fs4 from "node:fs";
 import path7 from "node:path";
 
 // src/agy-mailbox/ham-cli.ts
-import { execFile } from "node:child_process";
+import { execFile as execFile2 } from "node:child_process";
 import fs2 from "node:fs";
 import path3 from "node:path";
 var CLI_TIMEOUT_MS = 5000;
+var deadline = Infinity;
+function setHookBudget(ms) {
+  deadline = Date.now() + ms;
+}
 var cachedRoot;
 async function hamRoot() {
   if (!process.env.HERDR_AGENT_MESSENGER_ROOT && cachedRoot && fs2.existsSync(path3.join(cachedRoot, "ham", "__init__.py")))
     return cachedRoot;
   return cachedRoot = await findRoot();
 }
-async function hamCli(cwd, args, signal) {
-  const phase = args.slice(0, 2).join(" ");
+async function hamCli(cwd, args, signal, input) {
+  const phase = args.slice(0, 3).join(" ");
+  const timeout = Math.min(CLI_TIMEOUT_MS, deadline - Date.now());
+  if (timeout < 200)
+    throw new ReceiverError("hook_budget", "the hook's time budget is used up", phase);
   const root = await hamRoot();
   const python = process.env.HERDR_AGENT_PYTHON || "python3";
   const { promise, resolve, reject } = Promise.withResolvers();
-  const child = execFile(python, ["-m", "ham", "--cwd", cwd, "cli", ...args], { cwd: root, env: process.env, timeout: CLI_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, encoding: "utf8", signal }, (error, stdout, stderr) => {
+  const child = execFile2(python, ["-m", "ham", "--cwd", cwd, "cli", ...args], { cwd: root, env: process.env, timeout, maxBuffer: 4 * 1024 * 1024, encoding: "utf8", signal }, (error, stdout, stderr) => {
     let parsed;
     try {
       parsed = record(JSON.parse(stdout));
@@ -384,7 +406,7 @@ async function hamCli(cwd, args, signal) {
     }
     resolve(parsed);
   });
-  child.stdin?.end();
+  child.stdin?.end(input === undefined ? "" : JSON.stringify(input));
   return promise;
 }
 

@@ -1,9 +1,11 @@
 // Process environment helpers: where Herdr's variables come from, which process is "the agy session",
 // and which mailbox backend a session uses.
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { hamAvailable } from "./vendor/pi-mailbox/src/ham.ts";
+import { promisify } from "node:util";
+import { array, hamAvailable, record } from "./vendor/pi-mailbox/src/ham.ts";
 
 export type Backend = "ham" | "local";
 
@@ -78,4 +80,24 @@ export function ledgerDirectory(env: NodeJS.ProcessEnv = process.env): string {
 
 export function expandHome(file: string): string {
 	return file.replace(/^~(?=\/)/, os.homedir());
+}
+
+/** Herdr's names for Antigravity CLI, as HAM treats them (`ANTIGRAVITY_CLIENTS`). */
+const AGY_AGENTS = ["agy", "antigravity", "antigravity-cli"];
+
+/**
+ * Whether Herdr reports this process's pane as running Antigravity CLI, from the same `herdr api snapshot` HAM
+ * reads. False when it cannot be established (no pane id, Herdr unreachable, another agent): callers must
+ * treat that as "unknown", not as "no".
+ */
+export async function paneIsAgy(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+	const pane = env.HERDR_PANE_ID;
+	if (!pane) return false;
+	try {
+		const { stdout } = await promisify(execFile)(env.HERDR_BIN_PATH || "herdr", ["api", "snapshot"], { env, timeout: 3000, maxBuffer: 16 * 1024 * 1024 });
+		const snapshot = record(record(JSON.parse(stdout)).result).snapshot;
+		return array(record(snapshot).agents).some((agent) => record(agent).pane_id === pane && AGY_AGENTS.includes(String(record(agent).agent)));
+	} catch {
+		return false;
+	}
 }

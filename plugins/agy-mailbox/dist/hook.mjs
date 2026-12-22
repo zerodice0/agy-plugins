@@ -80,8 +80,8 @@ async function runHook(pluginName, handler) {
 }
 
 // src/agy-mailbox/handler.ts
-import fs5 from "node:fs";
-import path9 from "node:path";
+import fs6 from "node:fs";
+import path10 from "node:path";
 
 // src/agy-mailbox/source.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
@@ -89,9 +89,11 @@ import fs4 from "node:fs";
 import path6 from "node:path";
 
 // src/agy-mailbox/env.ts
+import { execFile } from "node:child_process";
 import fs2 from "node:fs";
 import os2 from "node:os";
 import path3 from "node:path";
+import { promisify } from "node:util";
 
 // src/agy-mailbox/vendor/pi-mailbox/src/ham.ts
 import { spawn } from "node:child_process";
@@ -326,24 +328,44 @@ function ledgerDirectory(env = process.env) {
 function expandHome(file) {
   return file.replace(/^~(?=\/)/, os2.homedir());
 }
+var AGY_AGENTS = ["agy", "antigravity", "antigravity-cli"];
+async function paneIsAgy(env = process.env) {
+  const pane = env.HERDR_PANE_ID;
+  if (!pane)
+    return false;
+  try {
+    const { stdout } = await promisify(execFile)(env.HERDR_BIN_PATH || "herdr", ["api", "snapshot"], { env, timeout: 3000, maxBuffer: 16 * 1024 * 1024 });
+    const snapshot = record(record(JSON.parse(stdout)).result).snapshot;
+    return array(record(snapshot).agents).some((agent) => record(agent).pane_id === pane && AGY_AGENTS.includes(String(record(agent).agent)));
+  } catch {
+    return false;
+  }
+}
 
 // src/agy-mailbox/ham-cli.ts
-import { execFile } from "node:child_process";
+import { execFile as execFile2 } from "node:child_process";
 import fs3 from "node:fs";
 import path4 from "node:path";
 var CLI_TIMEOUT_MS = 5000;
+var deadline = Infinity;
+function setHookBudget(ms) {
+  deadline = Date.now() + ms;
+}
 var cachedRoot;
 async function hamRoot() {
   if (!process.env.HERDR_AGENT_MESSENGER_ROOT && cachedRoot && fs3.existsSync(path4.join(cachedRoot, "ham", "__init__.py")))
     return cachedRoot;
   return cachedRoot = await findRoot();
 }
-async function hamCli(cwd, args, signal) {
-  const phase = args.slice(0, 2).join(" ");
+async function hamCli(cwd, args, signal, input) {
+  const phase = args.slice(0, 3).join(" ");
+  const timeout = Math.min(CLI_TIMEOUT_MS, deadline - Date.now());
+  if (timeout < 200)
+    throw new ReceiverError("hook_budget", "the hook's time budget is used up", phase);
   const root = await hamRoot();
   const python = process.env.HERDR_AGENT_PYTHON || "python3";
   const { promise, resolve, reject } = Promise.withResolvers();
-  const child = execFile(python, ["-m", "ham", "--cwd", cwd, "cli", ...args], { cwd: root, env: process.env, timeout: CLI_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, encoding: "utf8", signal }, (error, stdout, stderr) => {
+  const child = execFile2(python, ["-m", "ham", "--cwd", cwd, "cli", ...args], { cwd: root, env: process.env, timeout, maxBuffer: 4 * 1024 * 1024, encoding: "utf8", signal }, (error, stdout, stderr) => {
     let parsed;
     try {
       parsed = record(JSON.parse(stdout));
@@ -358,7 +380,7 @@ async function hamCli(cwd, args, signal) {
     }
     resolve(parsed);
   });
-  child.stdin?.end();
+  child.stdin?.end(input === undefined ? "" : JSON.stringify(input));
   return promise;
 }
 
@@ -1170,7 +1192,7 @@ function bellTime(file) {
 }
 
 // src/agy-mailbox/delivery.ts
-var initialState = () => ({ injected: [], wakes: [], activeThreads: [], bellAt: 0, checkedAt: 0, backoffUntil: 0 });
+var initialState = () => ({ injected: [], wakes: [], claims: [], activeThreads: [], bellAt: 0, checkedAt: 0, backoffUntil: 0 });
 var SWEEP_MS = 30000;
 var BACKOFF_MS = 60000;
 var SOURCE_SERVER = "agy-mailbox_mailbox";
@@ -1186,7 +1208,8 @@ function inject(state, delivery, trace, mode) {
   return { injectSteps: [systemStep(bundleText(delivery), "agy-mailbox")] };
 }
 async function preInvocation(ev, state, source, trace, now = Date.now()) {
-  const natural = ev.invocationNum === 0;
+  const natural = ev.invocationNum === 0 || state.startClaimMissed === true;
+  await source.confirm?.();
   const bell = bellTime(source.bellFile());
   if (!natural) {
     if (now < state.backoffUntil)
@@ -1195,15 +1218,16 @@ async function preInvocation(ev, state, source, trace, now = Date.now()) {
     if (!rung && now - state.checkedAt < SWEEP_MS)
       return {};
   }
-  const peek = await source.peek();
+  const peek = natural && source.directClaim ? undefined : await source.peek();
   state.bellAt = bell ?? state.bellAt;
   state.checkedAt = now;
-  if (!peek.queued_total)
-    return {};
   if (natural) {
-    const delivery = await source.deliver({ mode: "natural" });
+    const delivery = !peek || peek.queued_total ? await source.deliver({ mode: "natural" }) : undefined;
+    state.startClaimMissed = false;
     return delivery ? inject(state, delivery, trace, "natural") : {};
   }
+  if (!peek?.queued_total)
+    return {};
   const onThread = (thread) => state.activeThreads.includes(thread);
   const cancels = peek.urgent.filter((item) => item.urgency === "cancel" && onThread(item.thread_id));
   if (cancels.length) {
@@ -1228,6 +1252,8 @@ async function preInvocation(ev, state, source, trace, now = Date.now()) {
 }
 async function stop(ev, state, source, trace) {
   state.activeThreads = [];
+  state.startClaimMissed = false;
+  await source.confirm?.();
   if (!mayContinue(ev))
     return {};
   const peek = await source.peek();
@@ -1237,8 +1263,10 @@ async function stop(ev, state, source, trace) {
   if (!delivery)
     return {};
   state.activeThreads = [...delivery.threads];
-  trace.write("injected", { mode: "stop", messages: delivery.ids.length });
-  return { decision: "continue", reason: bundleText(delivery) };
+  if (delivery.claimNext)
+    state.startClaimMissed = true;
+  trace.write("continue", { messages: delivery.ids.length, claimNext: delivery.claimNext });
+  return { decision: "continue", reason: delivery.claimNext ? delivery.text : bundleText(delivery) };
 }
 
 // src/agy-mailbox/local-agent.ts
@@ -1266,9 +1294,245 @@ function currentAgent(mailbox, project) {
   return found;
 }
 
+// src/agy-mailbox/receiver.ts
+import fs5 from "node:fs";
+import path8 from "node:path";
+var UNCONFIRMED_MS = 120000;
+var CLAIM_KEEP_MS = 24 * 3600000;
+var REGISTRATION_TTL_MS = 10 * 60000;
+var LATE_RESCAN_MS = 60000;
+var TAIL_BYTES = 4 * 1024 * 1024;
+var HOUR_MS2 = 3600000;
+function findTranscriptStep(transcript, marker) {
+  for (const name of ["transcript.jsonl", "transcript_full.jsonl"]) {
+    let descriptor;
+    try {
+      descriptor = fs5.openSync(path8.join(path8.dirname(transcript), name), fs5.constants.O_RDONLY | fs5.constants.O_NOFOLLOW);
+      const size = fs5.fstatSync(descriptor).size;
+      const length = Math.min(size, TAIL_BYTES);
+      const buffer = Buffer.alloc(length);
+      fs5.readSync(descriptor, buffer, 0, length, size - length);
+      const lines = buffer.toString("utf8").split(`
+`);
+      if (size > length)
+        lines.shift();
+      for (let index = lines.length - 1;index >= 0; index--) {
+        if (!lines[index].includes(marker))
+          continue;
+        const step = JSON.parse(lines[index]);
+        if (step.source === "SYSTEM_SDK" && step.type === "SYSTEM_MESSAGE" && typeof step.content === "string" && step.content.includes(marker) && typeof step.step_index === "number" && Number.isInteger(step.step_index) && step.step_index >= 0)
+          return step.step_index;
+      }
+    } catch {} finally {
+      if (descriptor !== undefined)
+        fs5.closeSync(descriptor);
+    }
+  }
+  return;
+}
+var runtime = (cwd, command, data) => hamCli(cwd, ["ledger", "runtime", command], undefined, data);
+function summary(command, reply) {
+  const short = (id) => typeof id === "string" ? id.slice(0, 8) : id;
+  if (command === "claim") {
+    return { claim: short(reply.claim_id), reason: reply.reason, via: reply.via, messages: Array.isArray(reply.messages) ? reply.messages.length : undefined };
+  }
+  if (command === "applied")
+    return { receipts: Array.isArray(reply.receipts) ? reply.receipts.length : undefined };
+  if (command === "release")
+    return { released: reply.released, uncertain: reply.uncertain };
+  return {
+    role: reply.role ?? null,
+    queued: reply.queued_total,
+    action: reply.has_action,
+    urgent: Array.isArray(reply.urgent) ? reply.urgent.length : undefined,
+    pending_claims: Array.isArray(reply.pending_claims) ? reply.pending_claims.length : undefined
+  };
+}
+
+class HamReceiverSource {
+  state;
+  cwd;
+  transcript;
+  trace;
+  now;
+  name = "ham";
+  directClaim = true;
+  constructor(state, cwd, transcript, trace = { write: () => {
+    return;
+  } }, now = Date.now) {
+    this.state = state;
+    this.cwd = cwd;
+    this.transcript = transcript;
+    this.trace = trace;
+    this.now = now;
+  }
+  async traced(command, data) {
+    try {
+      const reply = await runtime(this.cwd, command, data);
+      this.trace.write("runtime", { command, ...summary(command, reply) });
+      return reply;
+    } catch (error) {
+      this.trace.write("runtime", { command, error: error instanceof ReceiverError ? error.code : "unexpected" });
+      throw error;
+    }
+  }
+  bellFile() {
+    return this.state.receiver?.bell;
+  }
+  async register() {
+    const reply = await this.traced("register", { session_ref: this.transcript, client: "antigravity-cli" });
+    const agent = record(reply.agent);
+    const directory = typeof reply.bell_directory === "string" ? reply.bell_directory : "";
+    const name = typeof reply.bell_name === "string" ? reply.bell_name : "";
+    this.state.receiver = {
+      agent_id: String(agent.agent_id),
+      terminal_id: String(agent.terminal_id),
+      generation: Number(agent.generation),
+      bell: directory && name ? path8.join(directory, name) : undefined,
+      at: this.now()
+    };
+    this.adopt(reply.pending_claims);
+  }
+  adopt(claims) {
+    for (const item of Array.isArray(claims) ? claims : []) {
+      const row = record(item);
+      if (typeof row.claim_id !== "string" || this.state.claims.some((claim) => claim.claim_id === row.claim_id))
+        continue;
+      this.state.claims.push({
+        claim_id: row.claim_id,
+        marker: String(row.marker),
+        content_sha256: String(row.content_sha256),
+        session_ref: String(row.session_ref ?? this.transcript),
+        sentAt: this.now()
+      });
+    }
+  }
+  async identity() {
+    const known = this.state.receiver;
+    if (!known || this.now() - known.at > REGISTRATION_TTL_MS)
+      await this.register();
+    const { terminal_id, agent_id, generation } = this.state.receiver;
+    return { terminal_id, agent_id, generation };
+  }
+  async call(command, data) {
+    const request = async () => {
+      const { terminal_id, ...agent } = await this.identity();
+      return this.traced(command, { ...command === "inspect" || command === "claim" ? { terminal_id } : {}, ...agent, ...data });
+    };
+    try {
+      return await request();
+    } catch (error) {
+      if (!(error instanceof ReceiverError) || error.code !== "stale_session")
+        throw error;
+      await this.register();
+      return request();
+    }
+  }
+  async confirm() {
+    const claims = this.state.claims;
+    for (const claim of [...claims]) {
+      if (claim.unknown && this.now() - (claim.scannedAt ?? 0) < LATE_RESCAN_MS)
+        continue;
+      if (claim.unknown)
+        claim.scannedAt = this.now();
+      const step = findTranscriptStep(claim.session_ref, claim.marker);
+      const drop = () => claims.splice(claims.indexOf(claim), 1);
+      if (step !== undefined) {
+        try {
+          await this.call("applied", {
+            claim_id: claim.claim_id,
+            session_ref: claim.session_ref,
+            marker: claim.marker,
+            content_sha256: claim.content_sha256,
+            entry_id: String(step)
+          });
+          drop();
+          continue;
+        } catch (error) {
+          const code = error instanceof ReceiverError ? error.code : "";
+          if (code === "claim_not_found") {
+            drop();
+            continue;
+          }
+          if (code !== "journal_unconfirmed")
+            throw error;
+        }
+      }
+      const age = this.now() - claim.sentAt;
+      if (age > CLAIM_KEEP_MS) {
+        drop();
+      } else if (age > UNCONFIRMED_MS && !claim.unknown) {
+        await this.call("release", {
+          claim_id: claim.claim_id,
+          session_ref: claim.session_ref,
+          marker: claim.marker,
+          disposition: "unknown",
+          evidence: `no matching system-message record in the transcript ${Math.round(age / 1000)}s after the claim`
+        });
+        claim.unknown = true;
+      }
+    }
+  }
+  async peek() {
+    const reply = await this.call("inspect", {});
+    this.adopt(reply.pending_claims);
+    if (reply.role === null || reply.role === undefined)
+      return { urgent: [], queued_total: 0, has_action: false };
+    return {
+      urgent: array(reply.urgent ?? []).map((item) => {
+        const row = record(item);
+        return {
+          message_id: String(row.message_id),
+          urgency: row.urgency === "cancel" ? "cancel" : "amend",
+          target_message_id: String(row.target_message_id ?? ""),
+          thread_id: String(row.thread_id)
+        };
+      }),
+      queued_total: Number(reply.queued_total ?? 0),
+      has_action: reply.has_action === true
+    };
+  }
+  async deliver(request) {
+    if (request.mode === "wake") {
+      const now = this.now();
+      this.state.wakes = this.state.wakes.filter((at) => now - at < HOUR_MS2);
+      if (this.state.wakes.length >= DEFAULT_THRESHOLDS.wakes_per_hour)
+        return;
+      this.state.wakes.push(now);
+      return {
+        text: "[agy-mailbox] Mail for this session is queued in HAM. The plugin adds it to the conversation before your next step; nothing to look up.",
+        threads: [],
+        ids: [],
+        claimNext: true
+      };
+    }
+    const claim = await this.call("claim", {
+      session_ref: this.transcript,
+      ...request.mode === "urgent" ? { urgent: request.kinds, message_ids: request.ids } : {}
+    });
+    if (claim.claim_id === null || claim.claim_id === undefined)
+      return;
+    const message = record(claim.message);
+    const content = String(message.content);
+    this.state.claims.push({
+      claim_id: String(claim.claim_id),
+      marker: String(claim.marker),
+      content_sha256: String(claim.content_sha256),
+      session_ref: String(claim.session_ref),
+      sentAt: this.now()
+    });
+    const messages = array(claim.messages).map(record);
+    return {
+      text: content,
+      threads: [...new Set(messages.map((row) => String(row.thread_id)))],
+      ids: messages.map((row) => String(row.message_id))
+    };
+  }
+}
+
 // src/agy-mailbox/vendor/pi-mailbox/src/trace.ts
 import { appendFileSync, mkdirSync as mkdirSync2, readFileSync as readFileSync2, readdirSync as readdirSync2, rmSync as rmSync2, statSync as statSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import path8 from "node:path";
+import path9 from "node:path";
 var TRACE_LIMIT = 256 * 1024;
 var TRACE_KEEP_MS = 14 * 86400000;
 
@@ -1277,12 +1541,12 @@ class Trace {
   file;
   constructor(root, session, now = Date.now) {
     this.now = now;
-    const directory = path8.join(root, "trace");
-    this.file = path8.join(directory, path8.basename(session).replace(/\.jsonl$/, "") + ".jsonl");
+    const directory = path9.join(root, "trace");
+    this.file = path9.join(directory, path9.basename(session).replace(/\.jsonl$/, "") + ".jsonl");
     try {
       mkdirSync2(directory, { recursive: true, mode: 448 });
       for (const name of readdirSync2(directory)) {
-        const file = path8.join(directory, name);
+        const file = path9.join(directory, name);
         if (file !== this.file && this.now() - statSync2(file).mtimeMs > TRACE_KEEP_MS)
           rmSync2(file, { force: true });
       }
@@ -1317,36 +1581,93 @@ class Trace {
 
 // src/agy-mailbox/handler.ts
 var PLUGIN = "agy-mailbox";
-async function openSource(ev, state) {
+var PENDING_BACKOFF_MS = 2000;
+var BUDGET_MS = 20000;
+var UNSUPPORTED_TTL_MS = 12 * 3600000;
+async function hostSupport(remember) {
+  const file = path10.join(dataDir(PLUGIN), "ham-receiver.json");
+  const root = await hamRoot();
+  if (remember !== undefined) {
+    fs6.writeFileSync(file, JSON.stringify({ root, supported: remember, at: Date.now() }));
+    return remember;
+  }
+  try {
+    const known = JSON.parse(fs6.readFileSync(file, "utf8"));
+    if (known.root === root && (known.supported || Date.now() - (known.at ?? 0) < UNSUPPORTED_TTL_MS))
+      return known.supported;
+  } catch {}
+  return;
+}
+async function openHam(ev, state, trace) {
+  const cwd = ev.cwd || ev.workspacePaths?.[0] || process.cwd();
+  const transcript = ev.transcriptPath ? path10.join(path10.dirname(path10.normalize(expandHome(ev.transcriptPath))), "transcript.jsonl") : "";
+  const pull = () => {
+    state.mode = "pull";
+    return new HamSource(state, cwd);
+  };
+  if (state.mode === "pull")
+    return pull();
+  const receiver = new HamReceiverSource(state, cwd, transcript, trace);
+  if (state.mode === "receiver")
+    return receiver;
+  const forced = process.env.AGY_MAILBOX_HAM;
+  if (forced === "pull" || forced !== "receiver" && await hostSupport() === false)
+    return pull();
+  try {
+    await receiver.register();
+  } catch (error) {
+    if (!(error instanceof ReceiverError) || error.code !== "unsupported_client" || !await paneIsAgy())
+      throw error;
+    await hostSupport(false);
+    return pull();
+  }
+  state.mode = "receiver";
+  await hostSupport(true);
+  return receiver;
+}
+async function openSource(ev, state, trace) {
   state.backend ??= await chooseBackend();
   if (state.backend === "ham")
-    return new HamSource(state, ev.cwd || ev.workspacePaths?.[0] || process.cwd());
+    return openHam(ev, state, trace);
   const mailbox = openLocal();
   return new LocalSource(mailbox, registerLocal(mailbox, ev, dataDir(PLUGIN)));
 }
 function writeStatus(ev, state) {
-  const status = JSON.stringify({ conversationId: ev.conversationId, backend: state.backend, terminal: state.terminal, error: state.error });
-  const file = path9.join(dataDir(PLUGIN), "status.json");
+  const status = JSON.stringify({
+    conversationId: ev.conversationId,
+    backend: state.backend,
+    mode: state.mode,
+    terminal: state.terminal,
+    unconfirmed: state.claims.length || undefined,
+    error: state.error
+  });
+  const file = path10.join(dataDir(PLUGIN), "status.json");
   try {
-    if (fs5.readFileSync(file, "utf8") === status)
+    if (fs6.readFileSync(file, "utf8") === status)
       return;
   } catch {}
-  fs5.writeFileSync(file, status);
+  fs6.writeFileSync(file, status);
 }
 async function handleEvent(ev) {
   if (ev.hookEventName !== "SessionStart" && ev.hookEventName !== "PreInvocation" && ev.hookEventName !== "Stop")
     return {};
+  if (ev.rootConversationId && ev.rootConversationId !== ev.conversationId)
+    return {};
+  setHookBudget(BUDGET_MS);
   adoptHerdrEnv();
   const conversation = new ConversationState(PLUGIN, ev.conversationId, initialState);
   const state = conversation.load();
+  if (ev.hookEventName === "PreInvocation" && ev.invocationNum > 0 && Date.now() < state.backoffUntil)
+    return {};
   const before = JSON.stringify(state);
   const trace = new Trace(dataDir(PLUGIN), ev.conversationId);
   let out = {};
   try {
-    const source = await openSource(ev, state);
-    if (ev.hookEventName === "SessionStart")
+    const source = await openSource(ev, state, trace);
+    if (ev.hookEventName === "SessionStart") {
       pruneState(PLUGIN);
-    else if (ev.hookEventName === "PreInvocation")
+      await source.confirm?.();
+    } else if (ev.hookEventName === "PreInvocation")
       out = await preInvocation(ev, state, source, trace);
     else if (ev.hookEventName === "Stop")
       out = await stop(ev, state, source, trace);
@@ -1354,7 +1675,10 @@ async function handleEvent(ev) {
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error);
     state.error = { text: text.slice(0, 400), at: Date.now() };
-    state.backoffUntil = Date.now() + BACKOFF_MS;
+    const pending = error instanceof ReceiverError && error.code === "native_session_pending";
+    state.backoffUntil = Date.now() + (pending ? PENDING_BACKOFF_MS : BACKOFF_MS);
+    if (ev.hookEventName === "PreInvocation" && (ev.invocationNum === 0 || state.startClaimMissed))
+      state.startClaimMissed = true;
     trace.write("error", { event: ev.hookEventName, text: text.slice(0, 400) });
   }
   if (JSON.stringify(state) !== before)
